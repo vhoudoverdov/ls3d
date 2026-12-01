@@ -31,6 +31,8 @@ Real folders often hold thousands of files (for example, 1,000 photos, 500 code 
 3. **Zoom Back Out (`Backspace` / `U`)**: Pops back out one focus level at a time, and only steps up to the parent directory (`..`) once you're back at the full room view.
 4. **Raw Override (`K`)**: Toggle smart clustering ON/OFF at any time (or pass `--no-cluster` / `--cluster-threshold N`).
 
+![ls3d-many-files](https://raw.githubusercontent.com/vhoudoverdov/ls3d/refs/heads/main/gif/many-files.gif)
+
 Under the hood, `ls3d` uses a pure Python + NumPy 3D software rasterizer with a per-pixel Z-buffer, directional lighting, ambient-occlusion floor shadows, **2x2 Supersampling Anti-Aliasing (SSAA)**, and **2x2 Unicode Quadrant Sub-Cells** (`▘▝▖▗▚▞▛▜▙▟▀▄▌▐█`) for crisp diagonal edges in any 24-bit TrueColor terminal.
 
 ## Requirements
