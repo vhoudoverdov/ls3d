@@ -2,7 +2,7 @@
 
 **`ls3d`** is a command-line tool analogous to `ls` that renders any directory as an interactive **3D spatial room** directly inside your terminal.
 
-Instead of scrolling through flat text lists, `ls3d` maps every file and subdirectory onto the floor of a single 3D room—scaled logarithmically by size and shaped/colored by filetype—so you can perceive the structure and weight of a directory at a glance.
+Instead of scrolling through flat text lists, `ls3d` maps every file and subdirectory onto the floor of a single 3D room—scaled logarithmically by size and shaped/colored by filetype—so you can perceive the structure and weight of a directory at a glance.  I was interested in creating this tool as a way to visualize any arbitrary directory as a single "room of objects" regardless of how many items exist.
 
 Vasken Houdoverdov
 
