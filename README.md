@@ -1,4 +1,4 @@
-# ls3d
+# ls3d - List files in three dimensions
 
 **`ls3d`** is a command-line tool analogous to `ls` that renders any directory as an interactive **3D spatial room** directly inside your terminal.
 
