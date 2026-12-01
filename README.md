@@ -4,7 +4,7 @@
 
 Instead of scrolling through flat text lists, `ls3d` maps every file and subdirectory onto the floor of a single 3D room—scaled logarithmically by size and shaped/colored by filetype—so you can perceive the structure and weight of a directory at a glance.
 
-![ls3d]((https://raw.githubusercontent.com/vhoudoverdov/ls3d/refs/heads/main/gif/ls3d.gif))
+![ls3d](https://raw.githubusercontent.com/vhoudoverdov/ls3d/refs/heads/main/gif/ls3d.gif)
 
 ## How It Works
 
