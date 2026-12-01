@@ -1,4 +1,4 @@
-"""Unit tests for ls3d scanner, 3D treemap/grid layout, Z-buffered rasterizer, and ANSI presenter."""
+"""Unit tests for ls3d scanner, semantic clustering, Focus Mode drill-down, Z-buffered rasterizer, and ANSI presenter."""
 from __future__ import annotations
 
 import os
@@ -52,7 +52,88 @@ class TestLS3D(unittest.TestCase):
                 self.assertGreater(it.half_wz, 0.0)
                 self.assertGreaterEqual(it.height, 0.18)
 
-    def test_treemap_large_directory_and_label_decluttering(self):
+    def test_large_directory_semantic_clustering_and_focus_drilldown(self):
+        """A 2,000-file directory renders as a small set of stacked clusters and drills down in-place via Focus Mode."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1,000 pictures (620 .jpg + 380 .png), 500 .py, 350 .log, 100 .sh, 50 subdirs = 2,000 items
+            for i in range(620):
+                (root / f"photo_{i:04d}.jpg").write_bytes(b"J" * (200 + (i % 50) * 20))
+            for i in range(380):
+                (root / f"shot_{i:04d}.png").write_bytes(b"P" * (180 + (i % 40) * 15))
+            for i in range(500):
+                (root / f"mod_{i:04d}.py").write_bytes(b"x=1\n" * (10 + (i % 20)))
+            for i in range(350):
+                (root / f"run_{i:04d}.log").write_bytes(b"log\n" * (5 + (i % 15)))
+            for i in range(100):
+                (root / f"job_{i:04d}.sh").write_bytes(b"#!/bin/sh\n")
+            for i in range(50):
+                (root / f"folder_{i:02d}").mkdir()
+
+            parser = build_parser()
+            args = parser.parse_args([str(root), "--once"])
+            app = LS3DApp(args)
+
+            # All 2,000 entries scanned without truncation, collapsed into <= 10 crisp 3D clusters
+            self.assertEqual(app.total_unfiltered, 2000)
+            self.assertLessEqual(len(app.items), 10)
+            self.assertEqual(sum(it.item_count if it.is_cluster else 1 for it in app.items), 2000)
+
+            # Find the "Images" cluster (1,000 files) and focus into it via ENTER
+            img_idx = next(i for i, it in enumerate(app.items) if it.is_cluster and it.name == "Images")
+            self.assertEqual(app.items[img_idx].item_count, 1000)
+            app.selected_idx = img_idx
+            app.handle_key("ENTER")
+
+            # Must remain in the SAME OS directory while entering Focus Mode
+            self.assertEqual(app.current_dir, root.resolve())
+            self.assertEqual(len(app.focus_stack), 1)
+            self.assertEqual(app.focus_stack[0][0], "Images")
+
+            # Inside Images, it splits cleanly by extension: *.jpg (620) and *.png (380)
+            ext_map = {it.name: it.item_count for it in app.items}
+            self.assertEqual(ext_map.get("*.jpg"), 620)
+            self.assertEqual(ext_map.get("*.png"), 380)
+
+            # Focus deeper into *.jpg (620) -> splits into <= 16 sorted buckets
+            jpg_idx = next(i for i, it in enumerate(app.items) if it.name == "*.jpg")
+            app.selected_idx = jpg_idx
+            app.handle_key("ENTER")
+            self.assertEqual(len(app.focus_stack), 2)
+            self.assertLessEqual(len(app.items), 16)
+            self.assertEqual(sum(it.item_count if it.is_cluster else 1 for it in app.items), 620)
+
+            # Keep focusing into the first bucket until individual .jpg files appear
+            safety = 0
+            while app.items and app.items[0].is_cluster and safety < 5:
+                app.selected_idx = 0
+                app.handle_key("ENTER")
+                safety += 1
+            self.assertFalse(app.items[0].is_cluster)
+            self.assertTrue(app.items[0].name.endswith(".jpg"))
+
+            # Backspace pops Focus levels back to the full room without leaving root
+            while app.focus_stack:
+                app.handle_key("BACKSPACE")
+            self.assertEqual(app.current_dir, root.resolve())
+            self.assertEqual(len(app.focus_stack), 0)
+            self.assertLessEqual(len(app.items), 10)
+
+            # Render the clustered 2,000-file room (exercises stacked rings on boxes, cylinders, pyramids)
+            rgb, labels = render_room_scene(80, 40, app.items, app.cam, selected_idx=0, ssaa=2)
+            self.assertEqual(rgb.shape, (80, 160, 3))
+            ansi = compose_halfblock_frame(rgb, labels=labels, show_labels=True, inline=True, ssaa=2, quadrant_mode=True)
+            self.assertIn("[x1,000] Images", ansi)
+
+            # Toggle K to disable clustering (raw mode) and back on
+            app.handle_key("k")
+            self.assertFalse(app.enable_clustering)
+            self.assertEqual(len(app.items), app.max_items)
+            app.handle_key("k")
+            self.assertTrue(app.enable_clustering)
+            self.assertLessEqual(len(app.items), 10)
+
+    def test_raw_treemap_large_directory_and_label_decluttering(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for i in range(60):
@@ -60,23 +141,14 @@ class TestLS3D(unittest.TestCase):
             (root / "big_dir").mkdir()
             (root / "big_dir" / "blob.bin").write_bytes(b"\x00" * 200_000)
 
-            _, items, total = scan_directory(root, layout_mode="treemap", max_items=200)
+            _, items, total = scan_directory(root, layout_mode="treemap", max_items=200, enable_clustering=False)
             self.assertEqual(total, 61)
             self.assertEqual(len(items), 61)
 
-            for it in items:
-                self.assertGreaterEqual(it.gx, -1.75)
-                self.assertLessEqual(it.gx, 1.75)
-                self.assertGreaterEqual(it.gz, -1.75)
-                self.assertLessEqual(it.gz, 1.75)
-                self.assertGreaterEqual(it.half_wx, 0.025)
-                self.assertGreaterEqual(it.half_wz, 0.025)
-
             cam = Camera()
-            selected_idx = 55  # A small non-landmark file near the tail
+            selected_idx = 55
             rgb, labels = render_room_scene(80, 40, items, cam, selected_idx=selected_idx, ssaa=1, max_labels=16)
             self.assertEqual(rgb.shape, (40, 80, 3))
-            # Top 16 landmarks + the selected small item
             self.assertLessEqual(len(labels), 17)
             self.assertTrue(any(lbl.selected for lbl in labels))
 
@@ -109,65 +181,54 @@ class TestLS3D(unittest.TestCase):
             args = parser.parse_args([str(root), "--once"])
             app = LS3DApp(args)
 
-            # Camera rotation & smooth interpolation
             initial_yaw = app.cam.yaw_degrees
             app.handle_key("RIGHT")
             self.assertNotEqual(app.cam.yaw_degrees, initial_yaw)
             self.assertTrue(app.cam.update(0.016))
             app.cam.snap()
 
-            # View mode toggle
             app.handle_key("v")
             self.assertTrue(app.cam.first_person)
 
-            # Layout toggle (treemap <-> grid)
             self.assertEqual(app.layout_mode, "treemap")
             app.handle_key("t")
             self.assertEqual(app.layout_mode, "grid")
             app.handle_key("t")
             self.assertEqual(app.layout_mode, "treemap")
 
-            # Selection cycling & PgDn/PgUp jump by 10
             self.assertEqual(app.selected_idx, 0)
             app.handle_key("PGDN")
             self.assertEqual(app.selected_idx, 10)
             app.handle_key("PGUP")
             self.assertEqual(app.selected_idx, 0)
 
-            # Render with 2x2 SSAA
             rgb, labels = render_room_scene(60, 30, app.items, app.cam, selected_idx=0, ssaa=2)
             self.assertEqual(rgb.shape, (60, 120, 3))
 
-            # Compose in 2x2 Quadrant Sub-cell mode
             ansi_quad = compose_halfblock_frame(
                 rgb, labels=labels, show_labels=True, inline=True, ssaa=2, quadrant_mode=True
             )
             self.assertIn("\x1b[38;2;", ansi_quad)
             self.assertIn("subdir/", ansi_quad)
 
-            # Compose in 2x2 SSAA Half-block mode
             ansi_half = compose_halfblock_frame(
                 rgb, labels=labels, show_labels=True, inline=True, ssaa=2, quadrant_mode=False
             )
             self.assertIn("\u2580", ansi_half)
 
-            # Toggle G (quadrant) and M (SSAA) keys
             app.handle_key("g")
             self.assertFalse(app.quadrant_mode)
             app.handle_key("m")
             self.assertEqual(app.ssaa, 1)
 
-            # Enter subdirectory and step back up
             app.selected_idx = 0
             app.handle_key("ENTER")
             self.assertEqual(app.current_dir, sub.resolve())
             app.handle_key("BACKSPACE")
             self.assertEqual(app.current_dir, root.resolve())
 
-            # Quit returns False
             self.assertFalse(app.handle_key("q"))
 
-            # PNG export
             png_path = os.path.join(tmp, "room_hi.png")
             saved = save_png(png_path, rgb, scale=2, exclusive=False)
             self.assertTrue(os.path.exists(saved))

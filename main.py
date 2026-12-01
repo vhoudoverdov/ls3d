@@ -16,7 +16,12 @@ import time
 from pathlib import Path
 
 from renderer import Terminal, compose_halfblock_frame, enable_vt_mode, save_png
-from scanner import RoomItem, format_size, layout_room_items_grid, layout_room_items_treemap, scan_directory
+from scanner import (
+    RoomItem,
+    build_room_view,
+    format_size,
+    scan_raw_directory,
+)
 from scene import Camera, render_room_scene
 
 HELP_TEXT = [
@@ -25,14 +30,15 @@ HELP_TEXT = [
     "Left / Right (or A / D)   Rotate camera angle (smooth 60 FPS yaw)",
     "Up / Down    (or W / S)   Tilt camera elevation (smooth pitch)",
     "+ / -                     Zoom camera in / out",
+    "Tab / [ / ]               Select next / previous shape in room",
+    "PgDn / PgUp               Jump forward / backward by 10 shapes",
+    "Enter                     Focus into a Cluster OR step into a Directory",
+    "Backspace / U             Zoom out of Focus OR step up to parent (..)",
+    "K                         Toggle Smart Semantic Clustering (Auto / Raw)",
     "T                         Toggle floor layout: 3D Treemap vs Uniform Grid",
     "V                         Toggle view: Isometric / First-Person",
     "G                         Toggle glyph engine: 2x2 Quadrant vs Half-Block",
     "M                         Toggle 2x2 Supersampling Anti-Aliasing (SSAA)",
-    "Tab / [ / ]               Select next / previous shape in room",
-    "PgDn / PgUp               Jump forward / backward by 10 items",
-    "Enter                     Step inside selected directory",
-    "Backspace / U             Step up to parent directory (..)",
     ". (period)                Toggle hidden dotfiles",
     "L                         Toggle floating 3D text labels",
     "O                         Cycle sort order (Size / Name / Modified)",
@@ -44,12 +50,14 @@ HELP_TEXT = [
 
 
 class LS3DApp:
-    """Interactive terminal state machine for ls3d with 60 FPS smooth interpolation."""
+    """Interactive terminal state machine for ls3d with Focus Mode and 60 FPS smooth interpolation."""
 
     def __init__(self, args: argparse.Namespace):
         self.args = args
         self.show_hidden: bool = bool(args.all)
         self.max_items: int = int(args.max_items)
+        self.cluster_threshold: int = int(getattr(args, "cluster_threshold", 28))
+        self.enable_clustering: bool = not bool(getattr(args, "no_cluster", False))
         self.layout_mode: str = getattr(args, "layout", "treemap")
         self.sort_modes = ["size", "name", "mtime"]
         self.sort_idx = self.sort_modes.index(args.sort) if args.sort in self.sort_modes else 0
@@ -66,6 +74,9 @@ class LS3DApp:
         )
 
         self.current_dir = Path(args.path).expanduser().resolve()
+        self.raw_items: list[RoomItem] = []
+        # Focus stack holds tuples of (focus_label, subset_raw_items) inside the current directory
+        self.focus_stack: list[tuple[str, list[RoomItem]]] = []
         self.items: list[RoomItem] = []
         self.total_unfiltered: int = 0
         self.selected_idx: int = 0
@@ -85,35 +96,52 @@ class LS3DApp:
         aa = "2xSSAA" if self.ssaa == 2 else "1x"
         return f"{glyph}+{aa}"
 
+    @property
+    def active_source_items(self) -> list[RoomItem]:
+        """Return the raw items currently in scope (either the focused cluster or the whole directory)."""
+        if self.focus_stack:
+            return self.focus_stack[-1][1]
+        return self.raw_items
+
     def notify(self, msg: str, duration: float = 2.8) -> None:
         self.toast = msg
         self.toast_until = time.perf_counter() + duration
 
-    def apply_layout(self, immediate_sel: bool = False) -> None:
-        if self.layout_mode == "grid":
-            layout_room_items_grid(self.items)
+    def rebuild_view(self, immediate_sel: bool = False, reset_selection: bool = False) -> None:
+        """Rebuild the 3D room shapes from the currently active scope (directory or focused cluster)."""
+        source = self.active_source_items
+        if not self.enable_clustering:
+            source = source[: self.max_items]
+
+        self.items = build_room_view(
+            source,
+            root_path=self.current_dir,
+            sort_by=self.sort_by,
+            layout_mode=self.layout_mode,
+            cluster_threshold=self.cluster_threshold,
+            focus_depth=len(self.focus_stack),
+            enable_clustering=self.enable_clustering,
+        )
+        if not self.items:
+            self.selected_idx = -1
         else:
-            layout_room_items_treemap(self.items)
-        if 0 <= self.selected_idx < len(self.items):
+            if reset_selection or self.selected_idx < 0 or self.selected_idx >= len(self.items):
+                self.selected_idx = 0
             sel = self.items[self.selected_idx]
             self.cam.set_selection_target(sel.gx, sel.gz, sel.half_wx, sel.half_wz, immediate=immediate_sel)
 
     def reload_directory(self, target: Path, immediate_sel: bool = False) -> None:
         try:
-            resolved, items, total = scan_directory(
+            resolved, raw_items = scan_raw_directory(
                 target,
                 show_hidden=self.show_hidden,
-                max_items=self.max_items,
                 sort_by=self.sort_by,
-                layout_mode=self.layout_mode,
             )
             self.current_dir = resolved
-            self.items = items
-            self.total_unfiltered = total
-            self.selected_idx = 0 if self.items else -1
-            if 0 <= self.selected_idx < len(self.items):
-                sel = self.items[self.selected_idx]
-                self.cam.set_selection_target(sel.gx, sel.gz, sel.half_wx, sel.half_wz, immediate=immediate_sel)
+            self.raw_items = raw_items
+            self.total_unfiltered = len(raw_items)
+            self.focus_stack.clear()
+            self.rebuild_view(immediate_sel=immediate_sel, reset_selection=True)
         except Exception as exc:
             self.notify(f"Error: {exc}", 4.0)
 
@@ -124,26 +152,41 @@ class LS3DApp:
 
     def format_top_bar(self, cols: int) -> str:
         dir_str = str(self.current_dir)
-        max_dir_len = max(12, cols - 74)
-        if len(dir_str) > max_dir_len:
-            dir_str = "..." + dir_str[-(max_dir_len - 3) :]
+        focus_suffix = ""
+        if self.focus_stack:
+            crumbs = " > ".join(lbl for lbl, _ in self.focus_stack)
+            focus_suffix = f"  >  [Focus: {crumbs}]"
 
-        left = f" $ ls3d {dir_str}"
         layout_tag = "Treemap" if self.layout_mode == "treemap" else "Grid"
-        right = (
-            f"Layout: {layout_tag} | Gfx: {self.gfx_label} | "
-            f"Angle: {self.cam.yaw_degrees:>4d} deg | Items: {len(self.items)}/{self.total_unfiltered} "
-        )
-        pad = max(1, cols - len(left) - len(right))
-        line = (left + (" " * pad) + right)[:cols]
+        scope_count = len(self.active_source_items)
+        if len(self.items) < scope_count:
+            count_tag = f"Shapes: {len(self.items)} ({scope_count:,} files)"
+        else:
+            count_tag = f"Items: {len(self.items):,}/{self.total_unfiltered:,}"
+
+        right = f" {layout_tag} | {self.gfx_label} | {self.cam.yaw_degrees:>4d} deg | {count_tag} "
+        max_left = max(16, cols - len(right) - 1)
+
+        full_left = f" $ ls3d {dir_str}{focus_suffix}"
+        if len(full_left) > max_left:
+            # Preserve focus breadcrumb while compacting the middle of the path
+            avail_dir = max(8, max_left - len(focus_suffix) - 11)
+            short_dir = "..." + dir_str[-avail_dir:] if len(dir_str) > avail_dir else dir_str
+            full_left = f" $ ls3d {short_dir}{focus_suffix}"
+            if len(full_left) > max_left:
+                full_left = full_left[: max_left - 3] + "..."
+
+        pad = max(1, cols - len(full_left) - len(right))
+        line = (full_left + (" " * pad) + right)[:cols]
         return f"\x1b[48;2;22;27;34m\x1b[38;2;88;166;255m\x1b[1m{line.ljust(cols)}\x1b[0m"
 
     def format_status_bar(self, cols: int) -> str:
         legend = (
-            " \x1b[38;2;56;189;248m\u25a0\x1b[38;2;201;209;217m Dir(Crate) "
-            "\x1b[38;2;129;140;248m\u25a0\x1b[38;2;201;209;217m Code(Cuboid) "
-            "\x1b[38;2;52;211;153m\u25a0\x1b[38;2;201;209;217m Media/DB(Cylinder) "
-            "\x1b[38;2;251;191;36m\u25a0\x1b[38;2;201;209;217m Exec(Pyramid)"
+            " \x1b[38;2;56;189;248m\u25a0\x1b[38;2;201;209;217m Dir "
+            "\x1b[38;2;129;140;248m\u25a0\x1b[38;2;201;209;217m Code "
+            "\x1b[38;2;52;211;153m\u25a0\x1b[38;2;201;209;217m Media "
+            "\x1b[38;2;251;191;36m\u25a0\x1b[38;2;201;209;217m Exec "
+            "\x1b[38;2;240;248;255m\u2261\x1b[38;2;201;209;217m Stack=Cluster"
         )
         now = time.perf_counter()
         if self.toast and now < self.toast_until:
@@ -151,14 +194,21 @@ class LS3DApp:
         else:
             sel = self.selected_item()
             if sel is not None:
-                mtime_str = datetime.datetime.fromtimestamp(sel.mtime).strftime("%Y-%m-%d %H:%M")
-                extra = f" ({sel.item_count} items)" if sel.kind == "dir" else ""
                 pos_str = f"[{self.selected_idx + 1}/{len(self.items)}]"
-                detail = f"{pos_str} {sel.display_name}{extra} | {sel.kind.upper()} | {sel.human_size} | {mtime_str}"
+                if sel.is_cluster:
+                    summary = f" ({sel.cluster_summary})" if sel.cluster_summary else ""
+                    detail = (
+                        f"{pos_str} STACK {sel.name}: {sel.item_count:,} items{summary} | "
+                        f"{sel.human_size} | Enter: Focus"
+                    )
+                else:
+                    mtime_str = datetime.datetime.fromtimestamp(sel.mtime).strftime("%Y-%m-%d %H:%M")
+                    extra = f" ({sel.item_count} items)" if sel.kind == "dir" else ""
+                    detail = f"{pos_str} {sel.display_name}{extra} | {sel.kind.upper()} | {sel.human_size} | {mtime_str}"
             else:
                 detail = "(Empty directory)"
 
-        max_detail = max(12, cols - 48)
+        max_detail = max(12, cols - 46)
         if len(detail) > max_detail:
             detail = detail[: max_detail - 3] + "..."
         return (
@@ -167,11 +217,14 @@ class LS3DApp:
         )
 
     def format_controls_bar(self, cols: int) -> str:
-        dirs_count = sum(1 for i in self.items if i.kind == "dir")
-        files_count = len(self.items) - dirs_count
-        total_bytes = sum(i.size_bytes for i in self.items)
-        stats = f" [Dirs: {dirs_count}] [Files: {files_count}] [Total: {format_size(total_bytes)}]"
-        keys = "[<-/->:Rotate] [Tab/[/]:Select] [Enter:cd] [Bksp:..] [T:Treemap/Grid] [G:Glyph] [P:PNG] [?:Help] [Q:Quit] "
+        scope = self.active_source_items
+        dirs_count = sum(1 for i in scope if i.kind == "dir")
+        files_count = len(scope) - dirs_count
+        total_bytes = sum(i.size_bytes for i in scope)
+        clust_tag = "Auto" if self.enable_clustering else "Raw"
+        stats = f" [Dirs: {dirs_count:,}] [Files: {files_count:,}] [Total: {format_size(total_bytes)}] [Cluster: {clust_tag}]"
+        back_hint = "Bksp:Unfocus" if self.focus_stack else "Bksp:.."
+        keys = f"[<-/->:Rotate] [Tab:Select] [Enter:Focus/cd] [{back_hint}] [K:Cluster] [T:Layout] [?:Help] [Q:Quit] "
         pad = max(1, cols - len(stats) - len(keys))
         line = (stats + (" " * pad) + keys)[:cols]
         return f"\x1b[48;2;16;20;26m\x1b[38;2;139;148;158m{line.ljust(cols)}\x1b[0m"
@@ -206,9 +259,14 @@ class LS3DApp:
             self.cam.adjust_zoom(1.14)
         elif key in ("-", "_"):
             self.cam.adjust_zoom(1.0 / 1.14)
+        elif key in ("k", "K"):
+            self.enable_clustering = not self.enable_clustering
+            self.rebuild_view(immediate_sel=False, reset_selection=True)
+            mode = f"AUTO (threshold {self.cluster_threshold})" if self.enable_clustering else f"RAW (up to {self.max_items})"
+            self.notify(f"Smart Semantic Clustering: {mode}")
         elif key in ("t", "T"):
             self.layout_mode = "grid" if self.layout_mode == "treemap" else "treemap"
-            self.apply_layout(immediate_sel=False)
+            self.rebuild_view(immediate_sel=False, reset_selection=False)
             self.notify(f"Room floor layout: {'3D Squarified Treemap' if self.layout_mode == 'treemap' else 'Uniform Grid'}")
         elif key in ("v", "V"):
             self.cam.toggle_mode()
@@ -235,7 +293,7 @@ class LS3DApp:
             self.notify(f"Hidden files: {'SHOWN' if self.show_hidden else 'HIDDEN'}")
         elif key in ("o", "O"):
             self.sort_idx = (self.sort_idx + 1) % len(self.sort_modes)
-            self.reload_directory(self.current_dir, immediate_sel=True)
+            self.rebuild_view(immediate_sel=False, reset_selection=True)
             self.notify(f"Sorted by: {self.sort_by.upper()}")
         elif key in ("TAB", "]"):
             self._move_selection(1)
@@ -247,16 +305,29 @@ class LS3DApp:
             self._move_selection(-10)
         elif key == "ENTER":
             sel = self.selected_item()
-            if sel and sel.kind == "dir":
+            if sel and sel.is_cluster and sel.children:
+                # Focus into this cluster IN-PLACE without changing OS directory
+                self.focus_stack.append((sel.name, sel.children))
+                self.rebuild_view(immediate_sel=True, reset_selection=True)
+                self.notify(f"Focused on {sel.name} ({len(sel.children):,} items) — Backspace to zoom out")
+            elif sel and sel.kind == "dir":
                 self.reload_directory(sel.path, immediate_sel=True)
                 self.notify(f"Entered {self.current_dir.name}/")
             elif sel:
                 self.notify(f"{sel.name} is a {sel.kind.upper()} file ({sel.human_size})")
         elif key in ("BACKSPACE", "u", "U"):
-            parent = self.current_dir.parent
-            if parent != self.current_dir:
-                self.reload_directory(parent, immediate_sel=True)
-                self.notify(f"Up to {self.current_dir}/")
+            if self.focus_stack:
+                popped_name, _ = self.focus_stack.pop()
+                self.rebuild_view(immediate_sel=True, reset_selection=True)
+                if self.focus_stack:
+                    self.notify(f"Zoomed out of {popped_name} -> Focus: {self.focus_stack[-1][0]}")
+                else:
+                    self.notify(f"Returned to full room: {self.current_dir.name}/")
+            else:
+                parent = self.current_dir.parent
+                if parent != self.current_dir:
+                    self.reload_directory(parent, immediate_sel=True)
+                    self.notify(f"Up to {self.current_dir}/")
         elif key in ("p", "P"):
             if self.last_rgb is not None:
                 out_path = save_png("ls3d_snapshot.png", self.last_rgb, scale=2, exclusive=True)
@@ -264,7 +335,7 @@ class LS3DApp:
         return True
 
     def render_help_overlay(self, cols: int, rows: int) -> str:
-        box_w = min(cols - 4, 68)
+        box_w = min(cols - 4, 72)
         box_h = len(HELP_TEXT) + 2
         r0 = max(2, (rows - box_h) // 2)
         c0 = max(2, (cols - box_w) // 2)
@@ -404,10 +475,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-1", "--once", action="store_true", help="Render 3D room once inline to stdout and exit (like ls)")
     p.add_argument("-a", "--all", action="store_true", help="Include hidden dotfiles")
     p.add_argument("--layout", choices=["treemap", "grid"], default="treemap", help="Floor layout algorithm (default: treemap)")
+    p.add_argument("--cluster-threshold", type=int, default=28, help="Auto-cluster items when count exceeds N (default: 28)")
+    p.add_argument("--no-cluster", action="store_true", help="Disable automatic semantic file clustering")
     p.add_argument("--angle", type=float, default=38.0, help="Initial horizontal camera angle in degrees (default: 38)")
     p.add_argument("--first-person", action="store_true", help="Start in First-Person perspective instead of Isometric")
     p.add_argument("--sort", choices=["size", "name", "mtime"], default="size", help="Item sort order (default: size)")
-    p.add_argument("--max-items", type=int, default=200, help="Maximum shapes to place on the room floor (default: 200)")
+    p.add_argument("--max-items", type=int, default=200, help="Max raw items when clustering is disabled (default: 200)")
     p.add_argument("--no-labels", action="store_true", help="Hide floating 3D filename/size labels")
     p.add_argument("--no-ssaa", action="store_true", help="Disable 2x2 Supersampling Anti-Aliasing")
     p.add_argument("--halfblock-only", action="store_true", help="Use standard half-blocks (▀) instead of 2x2 quadrant sub-cells")

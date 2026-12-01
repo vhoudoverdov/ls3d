@@ -348,6 +348,130 @@ def _draw_floor_surface_and_ao(
             rasterize_polygon_z(fb, zbuf, s_pts, FLOOR_COLOR * darken)
 
 
+def _cluster_tier_count(item_count: int) -> int:
+    """Choose 2-4 visible horizontal stack tiers proportional to log10(count)."""
+    if item_count >= 500:
+        return 4
+    if item_count >= 50:
+        return 3
+    return 2
+
+
+def _draw_box_stack_rings(
+    fb: np.ndarray,
+    zbuf: np.ndarray,
+    cam: Camera,
+    cx: float,
+    cz: float,
+    half_wx: float,
+    half_wz: float,
+    height: float,
+    base_rgb: tuple[int, int, int],
+    tiers: int,
+    selected: bool,
+) -> None:
+    """Draw horizontal dark/light stack seams around a clustered cuboid or directory stack."""
+    h, w, _ = fb.shape
+    seam_dark = np.array([13.0, 17.0, 23.0], dtype=np.float32)
+    seam_glow = SELECT_RING_COLOR if selected else np.minimum(255.0, np.array(base_rgb, dtype=np.float32) * 1.35 + 40.0)
+    wx = half_wx * 1.01
+    wz = half_wz * 1.01
+
+    for t in range(1, tiers):
+        y = height * (t / tiers)
+        y_hi = min(height, y + 0.022)
+        ring_d = [
+            cam.project(cx - wx, y, cz - wz, w, h),
+            cam.project(cx + wx, y, cz - wz, w, h),
+            cam.project(cx + wx, y, cz + wz, w, h),
+            cam.project(cx - wx, y, cz + wz, w, h),
+        ]
+        ring_g = [
+            cam.project(cx - wx, y_hi, cz - wz, w, h),
+            cam.project(cx + wx, y_hi, cz - wz, w, h),
+            cam.project(cx + wx, y_hi, cz + wz, w, h),
+            cam.project(cx - wx, y_hi, cz + wz, w, h),
+        ]
+        for i in range(4):
+            nxt = (i + 1) % 4
+            draw_aa_line_3d(fb, zbuf, ring_d[i], ring_d[nxt], seam_dark, alpha=0.92, depth_bias=-0.02, thickness=1)
+            draw_aa_line_3d(fb, zbuf, ring_g[i], ring_g[nxt], seam_glow, alpha=0.65, depth_bias=-0.022, thickness=1)
+
+
+def _draw_cylinder_stack_rings(
+    fb: np.ndarray,
+    zbuf: np.ndarray,
+    cam: Camera,
+    cx: float,
+    cz: float,
+    rx: float,
+    rz: float,
+    height: float,
+    base_rgb: tuple[int, int, int],
+    tiers: int,
+    selected: bool,
+) -> None:
+    """Draw horizontal stacked disc rings around a clustered media/image cylinder."""
+    h, w, _ = fb.shape
+    segs = 20
+    seam_dark = np.array([13.0, 17.0, 23.0], dtype=np.float32)
+    seam_glow = SELECT_RING_COLOR if selected else np.minimum(255.0, np.array(base_rgb, dtype=np.float32) * 1.35 + 40.0)
+    rrx = rx * 1.015
+    rrz = rz * 1.015
+
+    for t in range(1, tiers):
+        y = height * (t / tiers)
+        y_hi = min(height, y + 0.022)
+        ring_d = []
+        ring_g = []
+        for i in range(segs):
+            ang = (i / segs) * math.tau
+            x = cx + math.cos(ang) * rrx
+            z = cz + math.sin(ang) * rrz
+            ring_d.append(cam.project(x, y, z, w, h))
+            ring_g.append(cam.project(x, y_hi, z, w, h))
+        for i in range(segs):
+            nxt = (i + 1) % segs
+            draw_aa_line_3d(fb, zbuf, ring_d[i], ring_d[nxt], seam_dark, alpha=0.90, depth_bias=-0.02, thickness=1)
+            draw_aa_line_3d(fb, zbuf, ring_g[i], ring_g[nxt], seam_glow, alpha=0.65, depth_bias=-0.022, thickness=1)
+
+
+def _draw_pyramid_stack_rings(
+    fb: np.ndarray,
+    zbuf: np.ndarray,
+    cam: Camera,
+    cx: float,
+    cz: float,
+    half_wx: float,
+    half_wz: float,
+    height: float,
+    base_rgb: tuple[int, int, int],
+    tiers: int,
+    selected: bool,
+) -> None:
+    """Draw horizontal stepped bands around a clustered executable pyramid."""
+    h, w, _ = fb.shape
+    seam_dark = np.array([13.0, 17.0, 23.0], dtype=np.float32)
+    seam_glow = SELECT_RING_COLOR if selected else np.minimum(255.0, np.array(base_rgb, dtype=np.float32) * 1.35 + 40.0)
+
+    for t in range(1, tiers):
+        frac = t / tiers
+        y = height * frac
+        scale = (1.0 - frac) * 1.02
+        wx = half_wx * scale
+        wz = half_wz * scale
+        ring = [
+            cam.project(cx - wx, y, cz - wz, w, h),
+            cam.project(cx + wx, y, cz - wz, w, h),
+            cam.project(cx + wx, y, cz + wz, w, h),
+            cam.project(cx - wx, y, cz + wz, w, h),
+        ]
+        for i in range(4):
+            nxt = (i + 1) % 4
+            draw_aa_line_3d(fb, zbuf, ring[i], ring[nxt], seam_dark, alpha=0.90, depth_bias=-0.02, thickness=1)
+            draw_aa_line_3d(fb, zbuf, ring[i], ring[nxt], seam_glow, alpha=0.45, depth_bias=-0.024, thickness=1)
+
+
 def _draw_box(
     fb: np.ndarray,
     zbuf: np.ndarray,
@@ -360,6 +484,8 @@ def _draw_box(
     base_rgb: tuple[int, int, int],
     selected: bool,
     is_dir: bool,
+    is_cluster: bool = False,
+    item_count: int = 0,
 ) -> None:
     h, w, _ = fb.shape
     c3 = [
@@ -407,6 +533,11 @@ def _draw_box(
         inner_col = shade_normal(base_rgb, 0.0, 0.65, -0.35, selected) * 0.62
         rasterize_polygon_z(fb, zbuf, in_pts, inner_col, v_heights=[1.0, 1.0, 1.0, 1.0])
 
+    if is_cluster:
+        _draw_box_stack_rings(
+            fb, zbuf, cam, cx, cz, half_wx, half_wz, height, base_rgb, _cluster_tier_count(item_count), selected
+        )
+
 
 def _draw_pyramid(
     fb: np.ndarray,
@@ -419,6 +550,8 @@ def _draw_pyramid(
     height: float,
     base_rgb: tuple[int, int, int],
     selected: bool,
+    is_cluster: bool = False,
+    item_count: int = 0,
 ) -> None:
     h, w, _ = fb.shape
     base_3d = [
@@ -448,6 +581,11 @@ def _draw_pyramid(
         col = shade_normal(base_rgb, rn[0], rn[1], rn[2], selected)
         rasterize_polygon_z(fb, zbuf, pts3, col, v_heights=[0.0, 0.0, 1.0], edge_highlight=edge_col)
 
+    if is_cluster:
+        _draw_pyramid_stack_rings(
+            fb, zbuf, cam, cx, cz, half_wx, half_wz, height, base_rgb, _cluster_tier_count(item_count), selected
+        )
+
 
 def _draw_cylinder(
     fb: np.ndarray,
@@ -460,6 +598,8 @@ def _draw_cylinder(
     height: float,
     base_rgb: tuple[int, int, int],
     selected: bool,
+    is_cluster: bool = False,
+    item_count: int = 0,
 ) -> None:
     """Render a high-poly 20-segment smooth specular-shaded cylinder."""
     h, w, _ = fb.shape
@@ -491,6 +631,11 @@ def _draw_cylinder(
     top_col = shade_normal(base_rgb, 0.0, 1.0, 0.0, selected)
     edge_col = SELECT_RING_COLOR if selected else np.minimum(255.0, np.array(base_rgb, dtype=np.float32) * 0.55 + 20.0)
     rasterize_polygon_z(fb, zbuf, top, top_col, v_heights=[1.0] * segs, edge_highlight=edge_col)
+
+    if is_cluster:
+        _draw_cylinder_stack_rings(
+            fb, zbuf, cam, cx, cz, rx, rz, height, base_rgb, _cluster_tier_count(item_count), selected
+        )
 
 
 def _draw_selection_pad(
@@ -575,29 +720,26 @@ def render_room_scene(
         base_rgb = TYPE_BASE_RGB.get(item.kind, TYPE_BASE_RGB["code"])
 
         if item.kind == "exec":
-            _draw_pyramid(fb, zbuf, cam, item.gx, item.gz, item.half_wx, item.half_wz, item.height, base_rgb, is_sel)
+            _draw_pyramid(
+                fb, zbuf, cam, item.gx, item.gz, item.half_wx, item.half_wz, item.height,
+                base_rgb, is_sel, is_cluster=item.is_cluster, item_count=item.item_count,
+            )
         elif item.kind == "media":
-            _draw_cylinder(fb, zbuf, cam, item.gx, item.gz, item.half_wx, item.half_wz, item.height, base_rgb, is_sel)
+            _draw_cylinder(
+                fb, zbuf, cam, item.gx, item.gz, item.half_wx, item.half_wz, item.height,
+                base_rgb, is_sel, is_cluster=item.is_cluster, item_count=item.item_count,
+            )
         else:
             _draw_box(
-                fb,
-                zbuf,
-                cam,
-                item.gx,
-                item.gz,
-                item.half_wx,
-                item.half_wz,
-                item.height,
-                base_rgb,
-                is_sel,
-                is_dir=(item.kind == "dir"),
+                fb, zbuf, cam, item.gx, item.gz, item.half_wx, item.half_wz, item.height,
+                base_rgb, is_sel, is_dir=(item.kind == "dir"), is_cluster=item.is_cluster, item_count=item.item_count,
             )
 
         if idx in landmark_indices:
             lx, ly, ldepth = cam.project(item.gx, item.height + 0.15, item.gz, w, h)
             short_name = item.display_name
-            if len(short_name) > 18:
-                short_name = short_name[:15] + "..."
+            if len(short_name) > 24:
+                short_name = short_name[:21] + "..."
             label_str = f"{short_name} ({item.human_size})"
             labels.append(
                 LabelAnchor(

@@ -20,6 +20,16 @@ Every item in the directory is placed on the room floor using a **3D Squarified 
 | **Code & Text** | Cuboid | Indigo | `.py`, `.ts`, `.js`, `.json`, `.md`, `.yaml` |
 | **Media, DB & Archives** | Smooth Cylinder | Emerald | `.png`, `.mp4`, `.db`, `.sqlite`, `.zip`, `.gguf` |
 | **Executables & Scripts** | Pyramid | Amber | `.sh`, `.bat`, `.ps1`, `.exe`, `+x` binaries |
+| **File Clusters (Large Dirs)** | **Stacked / Layered Shape** | Type Color | Bundled groups (e.g., `[x1,000] Images`) |
+
+### Handling Massive Directories (Semantic Clustering & Focus Mode)
+
+Real folders often hold thousands of files (for example, 1,000 photos, 500 code files, and 300 logs). Rather than rendering 2,000 unreadable pixels or dropping files off-screen, `ls3d` automatically bundles large directories (default threshold: `> 28` items) into **stacked 3D clusters** representing every file in the room:
+
+1. **Single-Room Overview**: `1,000` photos appear as one stacked emerald cylinder (`[x1,000] Images`), `500` scripts as one stacked indigo cuboid (`[x500] Source Code`), etc.—keeping rendering fast regardless of directory size.
+2. **In-Room Focus Drill-Down (`Enter`)**: Press `Enter` on a cluster to **focus** the 3D room onto that subset without leaving the directory (`~/photos > [Focus: Images]`). It splits by extension (`*.jpg`, `*.png`) and then into smart sorted buckets until you reach individual files.
+3. **Zoom Back Out (`Backspace` / `U`)**: Pops back out one focus level at a time, and only steps up to the parent directory (`..`) once you're back at the full room view.
+4. **Raw Override (`K`)**: Toggle smart clustering ON/OFF at any time (or pass `--no-cluster` / `--cluster-threshold N`).
 
 Under the hood, `ls3d` uses a pure Python + NumPy 3D software rasterizer with a per-pixel Z-buffer, directional lighting, ambient-occlusion floor shadows, **2x2 Supersampling Anti-Aliasing (SSAA)**, and **2x2 Unicode Quadrant Sub-Cells** (`▘▝▖▗▚▞▛▜▙▟▀▄▌▐█`) for crisp diagonal edges in any 24-bit TrueColor terminal.
 
@@ -78,9 +88,10 @@ ls3d --once --snapshot room.png --headless
 | `↑` / `↓` or `W` / `S` | Tilt camera elevation (pitch) |
 | `+` / `-` | Zoom camera in / out |
 | `Tab` or `[` / `]` | Select next / previous shape in the room |
-| `PgDn` / `PgUp` | Jump forward / backward by 10 items |
-| `Enter` | Step inside the selected directory |
-| `Backspace` or `U` | Step up to the parent directory (`..`) |
+| `PgDn` / `PgUp` | Jump forward / backward by 10 shapes |
+| `Enter` | **Focus** into a stacked Cluster, OR step into a Directory (`cd`) |
+| `Backspace` or `U` | Zoom out of Focus Mode, OR step up to parent directory (`..`) |
+| `K` | Toggle Smart Semantic Clustering (`Auto` vs `Raw`) |
 | `T` | Toggle floor layout (`3D Treemap` vs `Uniform Grid`) |
 | `V` | Toggle camera projection (`Isometric` vs `First-Person`) |
 | `G` | Toggle glyph renderer (`2x2 Quadrant Sub-Cells` vs `Half-Blocks`) |
