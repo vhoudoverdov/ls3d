@@ -9,7 +9,7 @@ import zlib
 
 import numpy as np
 
-from scene import LabelAnchor
+from ls3d.scene import LabelAnchor
 
 HALF = "\u2580"  # upper half block: fg = top pixel, bg = bottom pixel
 

@@ -1,4 +1,4 @@
-"""ls3d: Extra-sensory 3D spatial room visualizer and navigator for your terminal directory.
+"""ls3d: List files in three dimensions — an interactive 3D spatial room for your terminal directory.
 
 Usage examples:
     ls3d                                  # interactive 3D room for current directory
@@ -15,14 +15,15 @@ import sys
 import time
 from pathlib import Path
 
-from renderer import Terminal, compose_halfblock_frame, enable_vt_mode, save_png
-from scanner import (
+from ls3d import __version__
+from ls3d.renderer import Terminal, compose_halfblock_frame, enable_vt_mode, save_png
+from ls3d.scanner import (
     RoomItem,
     build_room_view,
     format_size,
     scan_raw_directory,
 )
-from scene import Camera, render_room_scene
+from ls3d.scene import Camera, render_room_scene
 
 HELP_TEXT = [
     "LS3D - 3D Directory Room Controls",
@@ -469,8 +470,9 @@ class LS3DApp:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="ls3d",
-        description="Render and navigate a directory as an extra-sensory 3D spatial room in the terminal.",
+        description="List files in three dimensions — render and navigate any directory as an interactive 3D spatial room in the terminal.",
     )
+    p.add_argument("-V", "--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("path", nargs="?", default=".", help="Directory path to visualize (default: current directory)")
     p.add_argument("-1", "--once", action="store_true", help="Render 3D room once inline to stdout and exit (like ls)")
     p.add_argument("-a", "--all", action="store_true", help="Include hidden dotfiles")

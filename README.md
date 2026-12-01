@@ -43,7 +43,15 @@ Real folders often hold thousands of files (for example, 1,000 photos, 500 code 
 
 ## Installation
 
-Clone the repository and install with `pip`:
+Install from PyPI with `pip` or `pipx`:
+
+```bash
+pip install ls3d
+# or isolated CLI install:
+pipx install ls3d
+```
+
+Or install from source for development:
 
 ```bash
 git clone https://github.com/vhoudoverdov/ls3d.git
@@ -51,11 +59,10 @@ cd ls3d
 pip install -e .
 ```
 
-Or run directly without installing globally:
+You can also invoke it as a Python module:
 
 ```bash
-pip install numpy
-python main.py
+python -m ls3d
 ```
 
 ## Usage
@@ -109,9 +116,9 @@ ls3d --once --snapshot room.png --headless
 ## Running Tests
 
 ```bash
-python -m unittest discover -v
+python -m unittest discover -s tests -v
 ```
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/vhoudoverdov/ls3d/blob/main/LICENSE).
