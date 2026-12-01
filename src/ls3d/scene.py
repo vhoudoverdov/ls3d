@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from scanner import RoomItem
+from ls3d.scanner import RoomItem
 
 BG_COLOR = np.array([13.0, 17.0, 23.0], dtype=np.float32)       # #0d1117
 FLOOR_COLOR = np.array([17.0, 22.0, 30.0], dtype=np.float32)    # rich dark slate floor

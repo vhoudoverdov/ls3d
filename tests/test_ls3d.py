@@ -6,13 +6,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from main import LS3DApp, build_parser
-from renderer import compose_halfblock_frame, save_png
-from scanner import format_size, scan_directory
-from scene import Camera, render_room_scene
+from ls3d import __version__
+from ls3d.main import LS3DApp, build_parser
+from ls3d.renderer import compose_halfblock_frame, save_png
+from ls3d.scanner import format_size, scan_directory
+from ls3d.scene import Camera, render_room_scene
 
 
 class TestLS3D(unittest.TestCase):
+    def test_version_flag(self):
+        parser = build_parser()
+        with self.assertRaises(SystemExit) as cm:
+            parser.parse_args(["--version"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertTrue(__version__)
+
     def test_format_size(self):
         self.assertEqual(format_size(0), "0B")
         self.assertEqual(format_size(512), "512B")

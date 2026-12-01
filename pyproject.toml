@@ -1,16 +1,17 @@
 [build-system]
-requires = ["setuptools>=65.0.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ls3d"
-version = "0.1.0"
-description = "An extra-sensory 3D spatial room visualizer and navigator for your terminal directory (analogous to ls)"
+dynamic = ["version"]
+description = "List files in three dimensions — a command-line tool analogous to ls that renders any directory as an interactive 3D spatial room directly inside your terminal"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-    { name = "vhoudoverdov" },
+    { name = "Vasken Houdoverdov" },
 ]
 keywords = [
     "cli",
@@ -18,16 +19,20 @@ keywords = [
     "terminal",
     "ls",
     "3d",
+    "directory",
+    "spatial",
     "visualizer",
     "filesystem",
     "treemap",
+    "clustering",
     "ansi",
+    "truecolor",
+    "unicode",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
@@ -45,9 +50,13 @@ dependencies = [
 Homepage = "https://github.com/vhoudoverdov/ls3d"
 Repository = "https://github.com/vhoudoverdov/ls3d.git"
 Issues = "https://github.com/vhoudoverdov/ls3d/issues"
+Changelog = "https://github.com/vhoudoverdov/ls3d/releases"
 
 [project.scripts]
-ls3d = "main:main"
+ls3d = "ls3d.main:main"
 
-[tool.setuptools]
-py-modules = ["main", "scanner", "renderer", "scene"]
+[tool.setuptools.dynamic]
+version = { attr = "ls3d.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
