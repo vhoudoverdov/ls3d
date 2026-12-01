@@ -22,6 +22,8 @@ Every item in the directory is placed on the room floor using a **3D Squarified 
 | **Executables & Scripts** | Pyramid | Amber | `.sh`, `.bat`, `.ps1`, `.exe`, `+x` binaries |
 | **File Clusters (Large Dirs)** | **Stacked / Layered Shape** | Type Color | Bundled groups (e.g., `[x1,000] Images`) |
 
+Under the hood, `ls3d` uses a pure Python + NumPy 3D software rasterizer with a per-pixel Z-buffer, directional lighting, ambient-occlusion floor shadows, **2x2 Supersampling Anti-Aliasing (SSAA)**, and **2x2 Unicode Quadrant Sub-Cells** (`▘▝▖▗▚▞▛▜▙▟▀▄▌▐█`) for crisp diagonal edges in any 24-bit TrueColor terminal.
+
 ### Handling Massive Directories (Semantic Clustering & Focus Mode)
 
 Real folders often hold thousands of files (for example, 1,000 photos, 500 code files, and 300 logs). Rather than rendering 2,000 unreadable pixels or dropping files off-screen, `ls3d` automatically bundles large directories (default threshold: `> 28` items) into **stacked 3D clusters** representing every file in the room:
@@ -32,8 +34,6 @@ Real folders often hold thousands of files (for example, 1,000 photos, 500 code 
 4. **Raw Override (`K`)**: Toggle smart clustering ON/OFF at any time (or pass `--no-cluster` / `--cluster-threshold N`).
 
 ![ls3d-many-files](https://raw.githubusercontent.com/vhoudoverdov/ls3d/refs/heads/main/gif/many-files.gif)
-
-Under the hood, `ls3d` uses a pure Python + NumPy 3D software rasterizer with a per-pixel Z-buffer, directional lighting, ambient-occlusion floor shadows, **2x2 Supersampling Anti-Aliasing (SSAA)**, and **2x2 Unicode Quadrant Sub-Cells** (`▘▝▖▗▚▞▛▜▙▟▀▄▌▐█`) for crisp diagonal edges in any 24-bit TrueColor terminal.
 
 ## Requirements
 
